@@ -14,6 +14,7 @@ const accounts = simnet.getAccounts();
 const sender = accounts.get("wallet_1")!;
 const recipient = accounts.get("wallet_2")!;
 const randomUser = accounts.get("wallet_3")!;
+const newRecipient = accounts.get("wallet_4")!;
 
 describe("test token streaming contract", () => {
   // Before each test is run, we want to create a stream
@@ -230,5 +231,220 @@ describe("test token streaming contract", () => {
         }),
       })
     );
+  });
+
+  // ============================================
+  // NEW TESTS FOR STREAM TRANSFER FEATURE
+  // ============================================
+
+  describe("Stream Transfer Feature Tests", () => {
+    it("ensures recipient can successfully transfer stream to new recipient", () => {
+      // Transfer the stream from recipient to newRecipient
+      const transferResult = simnet.callPublicFn(
+        "stream",
+        "transfer-stream",
+        [Cl.uint(0), Cl.principal(newRecipient)],
+        recipient
+      );
+
+      // Verify the transfer was successful
+      expect(transferResult.result).toBeOk(Cl.bool(true));
+
+      // Verify the stream recipient has been updated
+      const updatedStream = simnet.getMapEntry("stream", "streams", Cl.uint(0));
+      expect(updatedStream).toBeSome(
+        Cl.tuple({
+          sender: Cl.principal(sender),
+          recipient: Cl.principal(newRecipient), // Updated to new recipient
+          balance: Cl.uint(5),
+          "withdrawn-balance": Cl.uint(0),
+          "payment-per-block": Cl.uint(1),
+          timeframe: Cl.tuple({
+            "start-block": Cl.uint(0),
+            "stop-block": Cl.uint(5),
+          }),
+        })
+      );
+    });
+
+    it("ensures only current recipient can transfer the stream", () => {
+      // Try to transfer from sender (not allowed)
+      const transferFromSender = simnet.callPublicFn(
+        "stream",
+        "transfer-stream",
+        [Cl.uint(0), Cl.principal(newRecipient)],
+        sender
+      );
+
+      expect(transferFromSender.result).toBeErr(Cl.uint(0)); // ERR_UNAUTHORIZED
+
+      // Try to transfer from random user (not allowed)
+      const transferFromRandom = simnet.callPublicFn(
+        "stream",
+        "transfer-stream",
+        [Cl.uint(0), Cl.principal(newRecipient)],
+        randomUser
+      );
+
+      expect(transferFromRandom.result).toBeErr(Cl.uint(0)); // ERR_UNAUTHORIZED
+    });
+
+    it("ensures recipient cannot transfer stream to themselves", () => {
+      const transferResult = simnet.callPublicFn(
+        "stream",
+        "transfer-stream",
+        [Cl.uint(0), Cl.principal(recipient)],
+        recipient
+      );
+
+      expect(transferResult.result).toBeErr(Cl.uint(6)); // ERR_CANNOT_TRANSFER_TO_SELF
+    });
+
+    it("ensures recipient cannot transfer stream to the sender", () => {
+      const transferResult = simnet.callPublicFn(
+        "stream",
+        "transfer-stream",
+        [Cl.uint(0), Cl.principal(sender)],
+        recipient
+      );
+
+      expect(transferResult.result).toBeErr(Cl.uint(7)); // ERR_CANNOT_TRANSFER_TO_SENDER
+    });
+
+    it("ensures transfer fails for non-existent stream", () => {
+      const transferResult = simnet.callPublicFn(
+        "stream",
+        "transfer-stream",
+        [Cl.uint(999), Cl.principal(newRecipient)],
+        recipient
+      );
+
+      expect(transferResult.result).toBeErr(Cl.uint(3)); // ERR_INVALID_STREAM_ID
+    });
+
+    it("ensures new recipient can withdraw tokens after transfer", () => {
+      // Transfer the stream
+      simnet.callPublicFn(
+        "stream",
+        "transfer-stream",
+        [Cl.uint(0), Cl.principal(newRecipient)],
+        recipient
+      );
+
+      // Mine a block to advance time
+      simnet.mineEmptyBlock();
+
+      // New recipient should be able to withdraw
+      const withdrawResult = simnet.callPublicFn(
+        "stream",
+        "withdraw",
+        [Cl.uint(0)],
+        newRecipient
+      );
+
+      expect(withdrawResult.result).toBeOk(Cl.uint(5)); // Should be able to withdraw
+      expect(withdrawResult.events[0].event).toBe("stx_transfer_event");
+      expect(withdrawResult.events[0].data.recipient).toBe(newRecipient);
+    });
+
+    it("ensures old recipient cannot withdraw after transfer", () => {
+      // Transfer the stream
+      simnet.callPublicFn(
+        "stream",
+        "transfer-stream",
+        [Cl.uint(0), Cl.principal(newRecipient)],
+        recipient
+      );
+
+      // Mine a block to advance time
+      simnet.mineEmptyBlock();
+
+      // Old recipient should NOT be able to withdraw
+      const withdrawResult = simnet.callPublicFn(
+        "stream",
+        "withdraw",
+        [Cl.uint(0)],
+        recipient
+      );
+
+      expect(withdrawResult.result).toBeErr(Cl.uint(0)); // ERR_UNAUTHORIZED
+    });
+
+    it("ensures stream can be transferred multiple times", () => {
+      // First transfer: recipient -> newRecipient
+      simnet.callPublicFn(
+        "stream",
+        "transfer-stream",
+        [Cl.uint(0), Cl.principal(newRecipient)],
+        recipient
+      );
+
+      // Verify first transfer
+      let updatedStream = simnet.getMapEntry("stream", "streams", Cl.uint(0));
+      expect(updatedStream).toBeSome(
+        Cl.tuple({
+          sender: Cl.principal(sender),
+          recipient: Cl.principal(newRecipient),
+          balance: Cl.uint(5),
+          "withdrawn-balance": Cl.uint(0),
+          "payment-per-block": Cl.uint(1),
+          timeframe: Cl.tuple({
+            "start-block": Cl.uint(0),
+            "stop-block": Cl.uint(5),
+          }),
+        })
+      );
+
+      // Second transfer: newRecipient -> randomUser
+      simnet.callPublicFn(
+        "stream",
+        "transfer-stream",
+        [Cl.uint(0), Cl.principal(randomUser)],
+        newRecipient
+      );
+
+      // Verify second transfer
+      updatedStream = simnet.getMapEntry("stream", "streams", Cl.uint(0));
+      expect(updatedStream).toBeSome(
+        Cl.tuple({
+          sender: Cl.principal(sender),
+          recipient: Cl.principal(randomUser),
+          balance: Cl.uint(5),
+          "withdrawn-balance": Cl.uint(0),
+          "payment-per-block": Cl.uint(1),
+          timeframe: Cl.tuple({
+            "start-block": Cl.uint(0),
+            "stop-block": Cl.uint(5),
+          }),
+        })
+      );
+    });
+
+    it("ensures stream balance and timeframe remain unchanged after transfer", () => {
+      // Get original stream data
+      const originalStream = simnet.getMapEntry("stream", "streams", Cl.uint(0));
+
+      // Transfer the stream
+      simnet.callPublicFn(
+        "stream",
+        "transfer-stream",
+        [Cl.uint(0), Cl.principal(newRecipient)],
+        recipient
+      );
+
+      // Get updated stream data
+      const updatedStream = simnet.getMapEntry("stream", "streams", Cl.uint(0));
+
+      // Extract and compare relevant fields
+      const originalData = cvToValue(originalStream);
+      const updatedData = cvToValue(updatedStream);
+
+      // Verify only recipient changed (use toStrictEqual for deep object comparison)
+      expect(updatedData.value.balance).toStrictEqual(originalData.value.balance);
+      expect(updatedData.value["withdrawn-balance"]).toStrictEqual(originalData.value["withdrawn-balance"]);
+      expect(updatedData.value["payment-per-block"]).toStrictEqual(originalData.value["payment-per-block"]);
+      expect(updatedData.value.sender).toStrictEqual(originalData.value.sender);
+      expect(updatedData.value.recipient).not.toStrictEqual(originalData.value.recipient);
+    });
   });
 });

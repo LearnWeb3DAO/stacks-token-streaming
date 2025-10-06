@@ -3,6 +3,10 @@
 (define-constant ERR_INVALID_SIGNATURE (err u1))
 (define-constant ERR_STREAM_STILL_ACTIVE (err u2))
 (define-constant ERR_INVALID_STREAM_ID (err u3))
+(define-constant ERR_INVALID_AMOUNT (err u4))
+(define-constant ERR_INVALID_TIMEFRAME (err u5))
+(define-constant ERR_CANNOT_TRANSFER_TO_SELF (err u6))
+(define-constant ERR_CANNOT_TRANSFER_TO_SENDER (err u7))
 
 ;; data vars
 (define-data-var latest-stream-id uint u0)
@@ -40,6 +44,11 @@
     })
     (current-stream-id (var-get latest-stream-id))
   )
+    ;; Validate inputs
+    (asserts! (> initial-balance u0) ERR_INVALID_AMOUNT)
+    (asserts! (> payment-per-block u0) ERR_INVALID_AMOUNT)
+    (asserts! (< (get start-block timeframe) (get stop-block timeframe)) ERR_INVALID_TIMEFRAME)
+    
     ;; stx-transfer takes in (amount, sender, recipient) arguments
     ;; for the `recipient` - we do `(as-contract tx-sender)`
     ;; `as-contract` switches the `tx-sender` variable to be the contract principal
@@ -62,6 +71,8 @@
   (let (
     (stream (unwrap! (map-get? streams stream-id) ERR_INVALID_STREAM_ID))
   )
+  ;; Validate inputs
+  (asserts! (> amount u0) ERR_INVALID_AMOUNT)
   (asserts! (is-eq contract-caller (get sender stream)) ERR_UNAUTHORIZED)
   (try! (stx-transfer? amount contract-caller (as-contract tx-sender)))
   (map-set streams stream-id 
@@ -126,6 +137,7 @@
     (balance (balance-of stream-id contract-caller))
   )
     (asserts! (is-eq contract-caller (get recipient stream)) ERR_UNAUTHORIZED)
+    (asserts! (> balance u0) ERR_INVALID_AMOUNT)
     (map-set streams stream-id 
       (merge stream {withdrawn-balance: (+ (get withdrawn-balance stream) balance)})
     )
@@ -144,6 +156,7 @@
   )
     (asserts! (is-eq contract-caller (get sender stream)) ERR_UNAUTHORIZED)
     (asserts! (< (get stop-block (get timeframe stream)) block-height) ERR_STREAM_STILL_ACTIVE)
+    (asserts! (> balance u0) ERR_INVALID_AMOUNT)
     (map-set streams stream-id (merge stream {
         balance: (- (get balance stream) balance),
       }
@@ -186,6 +199,9 @@
   (let (
     (stream (unwrap! (map-get? streams stream-id) ERR_INVALID_STREAM_ID))  
   )
+    ;; Validate inputs
+    (asserts! (> payment-per-block u0) ERR_INVALID_AMOUNT)
+    (asserts! (< (get start-block timeframe) (get stop-block timeframe)) ERR_INVALID_TIMEFRAME)
     (asserts! (validate-signature (hash-stream stream-id payment-per-block timeframe) signature signer) ERR_INVALID_SIGNATURE)
     (asserts!
       (or
@@ -197,6 +213,31 @@
     (map-set streams stream-id (merge stream {
         payment-per-block: payment-per-block,
         timeframe: timeframe
+    }))
+    (ok true)
+  )
+)
+
+;; Transfer stream ownership to a new recipient
+(define-public (transfer-stream
+    (stream-id uint)
+    (new-recipient principal)
+  )
+  (let (
+    (stream (unwrap! (map-get? streams stream-id) ERR_INVALID_STREAM_ID))
+  )
+    ;; Only current recipient can transfer
+    (asserts! (is-eq contract-caller (get recipient stream)) ERR_UNAUTHORIZED)
+    
+    ;; Cannot transfer to self
+    (asserts! (not (is-eq new-recipient (get recipient stream))) ERR_CANNOT_TRANSFER_TO_SELF)
+    
+    ;; Cannot transfer to the sender (would create conflicts)
+    (asserts! (not (is-eq new-recipient (get sender stream))) ERR_CANNOT_TRANSFER_TO_SENDER)
+    
+    ;; Update the recipient in the stream
+    (map-set streams stream-id (merge stream {
+        recipient: new-recipient
     }))
     (ok true)
   )
