@@ -6,7 +6,6 @@
 
 ;; data vars
 (define-data-var latest-stream-id uint u0)
-(define-data-var nonce uint u0)
 
 ;; streams mapping
 (define-map streams
@@ -16,9 +15,14 @@
     recipient: principal,
     balance: uint,
     withdrawn-balance: uint,
-    payment-per-block: uint,
-    timeframe: (tuple (start-block uint) (stop-block uint))
+    payment-per-day: uint,  ;; Changed from payment-per-block
+    timeframe: (tuple (start-day uint) (end-day uint))  ;; Changed to days
   }
+)
+
+;; Quick fix: use block-based day calculation
+(define-read-only (get-current-day)
+  (/ block-height u144)  ;; Assuming 144 blocks per day
 )
 
 
@@ -26,8 +30,8 @@
 (define-public (stream-to
     (recipient principal)
     (initial-balance uint)
-    (timeframe (tuple (start-block uint) (stop-block uint)))
-    (payment-per-block uint)
+    (timeframe (tuple (start-day uint) (end-day uint)))  ;; Changed
+    (payment-per-day uint)  ;; Changed
   )
   (let (
     (stream {
@@ -35,24 +39,19 @@
       recipient: recipient,
       balance: initial-balance,
       withdrawn-balance: u0,
-      payment-per-block: payment-per-block,
+      payment-per-day: payment-per-day,  ;; Changed
       timeframe: timeframe
     })
     (current-stream-id (var-get latest-stream-id))
   )
     ;; stx-transfer takes in (amount, sender, recipient) arguments
-    ;; for the `recipient` - we do `(as-contract tx-sender)`
-    ;; `as-contract` switches the `tx-sender` variable to be the contract principal
-    ;; inside it's scope
-    ;; so doing `as-contract tx-sender` gives us the contract address itself
-    ;; this is like doing address(this) in Solidity
+    
     (try! (stx-transfer? initial-balance contract-caller (as-contract tx-sender)))
     (map-set streams current-stream-id stream)
     (var-set latest-stream-id (+ current-stream-id u1))
     (ok current-stream-id)
   )
 )
-
 
 ;; Increase the locked STX balance for a stream
 (define-public (refuel
@@ -71,6 +70,30 @@
   )
 )
 
+
+;; Calculate the number of days a stream has been active
+(define-read-only (calculate-day-delta
+    (timeframe (tuple (start-day uint) (end-day uint)))
+  )
+  (let (
+    (start-day (get start-day timeframe))
+    (end-day (get end-day timeframe))
+    (current-day (get-current-day))
+    
+    (delta 
+      (if (<= current-day start-day)
+        u0
+        (if (< current-day end-day)
+          (- current-day start-day)
+          (- end-day start-day)
+        ) 
+      )
+    )
+  )
+    delta
+  )
+)
+
 ;; Check balance for a party involved in a stream
 (define-read-only (balance-of
     (stream-id uint)
@@ -78,8 +101,8 @@
   )
   (let (
     (stream (unwrap! (map-get? streams stream-id) u0))
-    (block-delta (calculate-block-delta (get timeframe stream)))
-    (recipient-balance (* block-delta (get payment-per-block stream)))
+    (day-delta (calculate-day-delta (get timeframe stream)))  ;; Changed
+    (recipient-balance (* day-delta (get payment-per-day stream)))  ;; Changed
   )
     (if (is-eq who (get recipient stream))
       (- recipient-balance (get withdrawn-balance stream))
@@ -88,32 +111,6 @@
         u0
       )
     )
-  )
-)
-
-;; Calculate the number of blocks a stream has been active
-(define-read-only (calculate-block-delta
-    (timeframe (tuple (start-block uint) (stop-block uint)))
-  )
-  (let (
-    (start-block (get start-block timeframe))
-    (stop-block (get stop-block timeframe))
-
-    (delta 
-      (if (<= block-height start-block)
-        ;; then
-        u0
-        ;; else
-        (if (< block-height stop-block)
-          ;; then
-          (- block-height start-block)
-          ;; else
-          (- stop-block start-block)
-        ) 
-      )
-    )
-  )
-    delta
   )
 )
 
@@ -143,7 +140,7 @@
     (balance (balance-of stream-id (get sender stream)))
   )
     (asserts! (is-eq contract-caller (get sender stream)) ERR_UNAUTHORIZED)
-    (asserts! (< (get stop-block (get timeframe stream)) block-height) ERR_STREAM_STILL_ACTIVE)
+    (asserts! (< (get end-day (get timeframe stream)) (get-current-day)) ERR_STREAM_STILL_ACTIVE)
     (map-set streams stream-id (merge stream {
         balance: (- (get balance stream) balance),
       }
@@ -156,12 +153,12 @@
 ;; Get hash of stream
 (define-read-only (hash-stream
     (stream-id uint)
-    (new-payment-per-block uint)
-    (new-timeframe (tuple (start-block uint) (stop-block uint)))
+    (new-payment-per-day uint)  ;; Changed
+    (new-timeframe (tuple (start-day uint) (end-day uint)))  ;; Changed
   )
   (let (
     (stream (unwrap! (map-get? streams stream-id) (sha256 0)))
-    (msg (concat (concat (unwrap-panic (to-consensus-buff? stream)) (unwrap-panic (to-consensus-buff? new-payment-per-block))) (unwrap-panic (to-consensus-buff? new-timeframe))))
+    (msg (concat (concat (unwrap-panic (to-consensus-buff? stream)) (unwrap-panic (to-consensus-buff? new-payment-per-day))) (unwrap-panic (to-consensus-buff? new-timeframe))))
   )
     (sha256 msg)
   )
@@ -178,15 +175,15 @@
 ;; Update stream configuration
 (define-public (update-details
     (stream-id uint)
-    (payment-per-block uint)
-    (timeframe (tuple (start-block uint) (stop-block uint)))
+    (payment-per-day uint)  ;; Changed
+    (timeframe (tuple (start-day uint) (end-day uint)))  ;; Changed
     (signer principal)
     (signature (buff 65))
   )
   (let (
     (stream (unwrap! (map-get? streams stream-id) ERR_INVALID_STREAM_ID))  
   )
-    (asserts! (validate-signature (hash-stream stream-id payment-per-block timeframe) signature signer) ERR_INVALID_SIGNATURE)
+    (asserts! (validate-signature (hash-stream stream-id payment-per-day timeframe) signature signer) ERR_INVALID_SIGNATURE)
     (asserts!
       (or
         (and (is-eq (get sender stream) contract-caller) (is-eq (get recipient stream) signer))
@@ -195,9 +192,10 @@
       ERR_UNAUTHORIZED
     )
     (map-set streams stream-id (merge stream {
-        payment-per-block: payment-per-block,
+        payment-per-day: payment-per-day,
         timeframe: timeframe
     }))
     (ok true)
   )
 )
+
