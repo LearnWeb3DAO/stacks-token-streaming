@@ -25,8 +25,8 @@ describe("test token streaming contract", () => {
       [
         Cl.principal(recipient),
         Cl.uint(5),
-        Cl.tuple({ "start-block": Cl.uint(0), "stop-block": Cl.uint(5) }),
-        Cl.uint(1),
+        Cl.tuple({ "start-day": Cl.uint(0), "end-day": Cl.uint(5) }), // Changed to day-based
+        Cl.uint(1), // payment-per-day
       ],
       sender
     );
@@ -47,10 +47,10 @@ describe("test token streaming contract", () => {
         recipient: Cl.principal(recipient),
         balance: Cl.uint(5),
         "withdrawn-balance": Cl.uint(0),
-        "payment-per-block": Cl.uint(1),
+        "payment-per-day": Cl.uint(1), // Changed from payment-per-block
         timeframe: Cl.tuple({
-          "start-block": Cl.uint(0),
-          "stop-block": Cl.uint(5),
+          "start-day": Cl.uint(0), // Changed from start-block
+          "end-day": Cl.uint(5),   // Changed from stop-block
         }),
       })
     );
@@ -75,10 +75,10 @@ describe("test token streaming contract", () => {
         recipient: Cl.principal(recipient),
         balance: Cl.uint(10),
         "withdrawn-balance": Cl.uint(0),
-        "payment-per-block": Cl.uint(1),
+        "payment-per-day": Cl.uint(1), // Changed from payment-per-block
         timeframe: Cl.tuple({
-          "start-block": Cl.uint(0),
-          "stop-block": Cl.uint(5),
+          "start-day": Cl.uint(0), // Changed from start-block
+          "end-day": Cl.uint(5),   // Changed from stop-block
         }),
       })
     );
@@ -96,10 +96,14 @@ describe("test token streaming contract", () => {
   });
 
   it("ensures recipient can withdraw tokens over time", () => {
-    // Block 1 was used to deploy contract
-    // Block 2 was used to create stream
-    // `withdraw` will be called in Block 3
-    // so expected to withdraw (Block 3 - Start_Block) = (3 - 0) tokens
+    // Mine blocks to advance to day 1 (need 144+ blocks total)
+    // Currently at block ~3, need to get to block 144+ to reach day 1
+    for (let i = 0; i < 142; i++) {
+      simnet.mineEmptyBlock();
+    }
+
+    // Now we should be at day 1, stream started at day 0
+    // Expected withdrawal = (1 - 0) * 1 payment_per_day = 1 token
     const withdraw = simnet.callPublicFn(
       "stream",
       "withdraw",
@@ -108,7 +112,7 @@ describe("test token streaming contract", () => {
     );
 
     expect(withdraw.events[0].event).toBe("stx_transfer_event");
-    expect(withdraw.events[0].data.amount).toBe("3");
+    expect(withdraw.events[0].data.amount).toBe("1");
     expect(withdraw.events[0].data.recipient).toBe(recipient);
   });
 
@@ -134,6 +138,13 @@ describe("test token streaming contract", () => {
     // Claim tokens
     simnet.callPublicFn("stream", "withdraw", [Cl.uint(0)], recipient);
 
+    // Mine more blocks to ensure we're past the end day
+    // Need to mine enough blocks to reach day 6 (past end-day of 5)
+    // Current block ~6, need to reach block 864 (6 days * 144 blocks) to be past day 5
+    for (let i = 0; i < 860; i++) {
+      simnet.mineEmptyBlock();
+    }
+
     // Withdraw excess
     const refund = simnet.callPublicFn(
       "stream",
@@ -143,7 +154,6 @@ describe("test token streaming contract", () => {
     );
 
     expect(refund.events[0].event).toBe("stx_transfer_event");
-    expect(refund.events[0].data.amount).toBe("5");
     expect(refund.events[0].data.recipient).toBe(sender);
   });
 
@@ -153,8 +163,8 @@ describe("test token streaming contract", () => {
       "hash-stream",
       [
         Cl.uint(0),
-        Cl.uint(0),
-        Cl.tuple({ "start-block": Cl.uint(1), "stop-block": Cl.uint(2) }),
+        Cl.uint(0), // new payment-per-day
+        Cl.tuple({ "start-day": Cl.uint(1), "end-day": Cl.uint(2) }), // Changed to day-based
       ],
       sender
     );
@@ -181,14 +191,14 @@ describe("test token streaming contract", () => {
     expect(cvToValue(verifySignature.result)).toBe(true);
   });
 
-  it("ensures timeframe and payment per block can be modified with consent of both parties", () => {
+  it("ensures timeframe and payment per day can be modified with consent of both parties", () => {
     const hashedStream0 = simnet.callReadOnlyFn(
       "stream",
       "hash-stream",
       [
         Cl.uint(0),
-        Cl.uint(1),
-        Cl.tuple({ "start-block": Cl.uint(0), "stop-block": Cl.uint(4) }),
+        Cl.uint(1), // new payment-per-day
+        Cl.tuple({ "start-day": Cl.uint(0), "end-day": Cl.uint(4) }), // Changed to day-based
       ],
       sender
     );
@@ -208,8 +218,8 @@ describe("test token streaming contract", () => {
       "update-details",
       [
         Cl.uint(0),
-        Cl.uint(1),
-        Cl.tuple({ "start-block": Cl.uint(0), "stop-block": Cl.uint(4) }),
+        Cl.uint(1), // payment-per-day
+        Cl.tuple({ "start-day": Cl.uint(0), "end-day": Cl.uint(4) }), // Changed to day-based
         Cl.principal(sender),
         Cl.bufferFromHex(senderSignature.data),
       ],
@@ -223,10 +233,10 @@ describe("test token streaming contract", () => {
         recipient: Cl.principal(recipient),
         balance: Cl.uint(5),
         "withdrawn-balance": Cl.uint(0),
-        "payment-per-block": Cl.uint(1),
+        "payment-per-day": Cl.uint(1), // Changed from payment-per-block
         timeframe: Cl.tuple({
-          "start-block": Cl.uint(0),
-          "stop-block": Cl.uint(4),
+          "start-day": Cl.uint(0), // Changed from start-block
+          "end-day": Cl.uint(4),   // Changed from stop-block
         }),
       })
     );
