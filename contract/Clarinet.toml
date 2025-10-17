@@ -1,12 +1,12 @@
 [project]
-name = 'stacks-token-streaming'
-description = ''
+name = "sBTC-Streamr"
+description = ""
 authors = []
-telemetry = false
-cache_dir = './.cache'
+telemetry = true
+cache_dir = "./.cache"
 requirements = []
-[contracts.stream]
-path = 'contracts/stream.clar'
+[contracts.stream-v3]
+path = "contracts/stream.clar"
 clarity_version = 2
 epoch = 2.4
 
